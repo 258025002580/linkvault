@@ -1,0 +1,72 @@
+"""cli 模块的测试，全部使用临时数据库。"""
+
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from linkvault.cli import app
+
+runner = CliRunner()
+
+
+@pytest.fixture()
+def db_file(tmp_path: Path) -> Path:
+    return tmp_path / "bookmarks.db"
+
+
+def invoke(args: list[str], db_file: Path):
+    return runner.invoke(app, [*args, "--db", str(db_file)])
+
+
+def test_add_then_list_shows_bookmark(db_file: Path):
+    added = invoke(
+        ["add", "example.com/docs", "-t", "python", "-d", "示例文档", "--title", "Docs"],
+        db_file,
+    )
+
+    assert added.exit_code == 0
+    assert "已保存" in added.stdout
+    assert "https://example.com/docs" in added.stdout
+
+    listing = invoke(["list"], db_file)
+
+    assert listing.exit_code == 0
+    assert "Docs" in listing.stdout
+    assert "python" in listing.stdout
+
+
+def test_duplicate_url_updates_and_merges_tags(db_file: Path):
+    invoke(["add", "https://example.com", "-t", "a"], db_file)
+
+    second = invoke(["add", "https://example.com", "-t", "b"], db_file)
+
+    assert second.exit_code == 0
+    assert "已更新" in second.stdout
+
+    listing = invoke(["list", "--tag", "b"], db_file)
+    assert "https://example.com" in listing.stdout
+
+
+def test_invalid_url_reports_error(db_file: Path):
+    result = invoke(["add", "ftp://example.com/file"], db_file)
+
+    assert result.exit_code == 1
+    assert "错误" in result.stdout
+
+
+def test_list_empty_database(db_file: Path):
+    result = invoke(["list"], db_file)
+
+    assert result.exit_code == 0
+    assert "暂无书签" in result.stdout
+
+
+def test_list_respects_limit(db_file: Path):
+    invoke(["add", "https://a.example", "--title", "A"], db_file)
+    invoke(["add", "https://b.example", "--title", "B"], db_file)
+
+    result = invoke(["list", "--limit", "1"], db_file)
+
+    assert result.exit_code == 0
+    assert ("A" in result.stdout) != ("B" in result.stdout)
