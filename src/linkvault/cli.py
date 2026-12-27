@@ -8,7 +8,7 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
-from rich.table import Table
+from rich.table import Column, Table
 
 from .models import Bookmark, InvalidUrlError, normalize_url
 from .storage import Storage
@@ -72,14 +72,20 @@ def render_bookmarks(items: list[Bookmark], empty_text: str = "暂无书签") ->
         console.print(empty_text)
         return
 
-    table = Table("ID", "标题", "链接", "标签", "创建时间")
+    table = Table(
+        Column("ID"),
+        Column("标题", overflow="fold"),
+        Column("链接", overflow="fold"),
+        Column("标签", overflow="fold"),
+        Column("创建时间"),
+    )
     for item in items:
         table.add_row(
             str(item.id),
             item.title or "-",
             item.url,
             ", ".join(item.tags) or "-",
-            item.created_at,
+            item.created_at.replace("T", " ")[:16],
         )
     console.print(table)
 
