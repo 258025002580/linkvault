@@ -140,3 +140,18 @@ def test_delete_tag_keeps_bookmark(storage: Storage):
     fetched = storage.get(created.id)
     assert fetched is not None
     assert fetched.tags == []
+
+
+def test_stats_reports_totals_and_top_tags(storage: Storage):
+    storage.add(Bookmark(url="https://a.example", title="A", tags=["docs"]))
+    storage.add(Bookmark(url="https://b.example", title="B", tags=["docs", "python"]))
+    removed = storage.add(Bookmark(url="https://c.example", title="C", tags=["tmp"]))
+    storage.soft_delete(removed.id)
+
+    data = storage.stats()
+
+    assert data.total == 2
+    assert data.tag_count == 2
+    assert data.top_tags == [("docs", 2), ("python", 1)]
+    assert data.latest is not None
+    assert data.latest.title in {"A", "B"}

@@ -12,6 +12,7 @@ from rich.table import Table
 
 from .models import Bookmark, InvalidUrlError, normalize_url
 from .storage import Storage
+from .transfer import TransferError, export_bookmarks, import_bookmarks
 
 DEFAULT_DB_PATH = Path.home() / ".linkvault" / "bookmarks.db"
 
@@ -191,4 +192,63 @@ def tag_delete(
         raise typer.Exit(code=1)
 
     console.print(f"[green]已删除标签[/green] {name}")
+
+
+@app.command()
+def export(
+    path: Annotated[Path, typer.Argument(help="导出到的 JSON 文件")],
+    include_deleted: Annotated[
+        bool, typer.Option("--include-deleted", help="包含已删除的书签")
+    ] = False,
+    db: Annotated[
+        Path | None, typer.Option("--db", help="数据库文件路径", show_default=False)
+    ] = None,
+) -> None:
+    """把书签导出为 JSON 文件。"""
+    with Storage(resolve_db_path(db)) as storage:
+        count = export_bookmarks(storage, path, include_deleted=include_deleted)
+
+    console.print(f"[green]已导出[/green] {count} 条到 {path}")
+
+
+@app.command("import")
+def import_command(
+    path: Annotated[Path, typer.Argument(help="要导入的 JSON 文件")],
+    db: Annotated[
+        Path | None, typer.Option("--db", help="数据库文件路径", show_default=False)
+    ] = None,
+) -> None:
+    """从 JSON 文件导入书签；已存在的 URL 覆盖内容并合并标签。"""
+    try:
+        with Storage(resolve_db_path(db)) as storage:
+            added, updated = import_bookmarks(storage, path)
+    except (TransferError, OSError) as exc:
+        console.print(f"[red]错误：{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    console.print(f"[green]导入完成[/green] 新增 {added} 条，更新 {updated} 条")
+
+
+@app.command()
+def stats(
+    db: Annotated[
+        Path | None, typer.Option("--db", help="数据库文件路径", show_default=False)
+    ] = None,
+) -> None:
+    """显示书签数量、标签分布和最近添加的一条。"""
+    with Storage(resolve_db_path(db)) as storage:
+        data = storage.stats()
+
+    console.print(f"书签总数：{data.total}")
+    console.print(f"标签数量：{data.tag_count}")
+
+    if data.top_tags:
+        table = Table("标签", "数量")
+        for name, total in data.top_tags:
+            table.add_row(name, str(total))
+        console.print(table)
+
+    if data.latest is not None:
+        console.print(f"最近添加：{data.latest.title or data.latest.url}")
+
 

@@ -119,3 +119,42 @@ def test_tag_rename_missing_tag_exits_with_error(db_file: Path):
 
     assert result.exit_code == 1
     assert "标签不存在" in result.stdout
+
+
+def test_export_then_import_round_trip(db_file: Path, tmp_path: Path):
+    invoke(["add", "https://a.example", "--title", "A", "-t", "docs"], db_file)
+    export_path = tmp_path / "out.json"
+
+    exported = invoke(["export", str(export_path)], db_file)
+
+    assert exported.exit_code == 0
+    assert "已导出" in exported.stdout
+    assert export_path.exists()
+
+    other_db = tmp_path / "other.db"
+    imported = runner.invoke(
+        app, ["import", str(export_path), "--db", str(other_db)]
+    )
+
+    assert imported.exit_code == 0
+    assert "新增 1 条" in imported.stdout
+
+
+def test_import_invalid_file_exits_with_error(db_file: Path, tmp_path: Path):
+    bad_file = tmp_path / "bad.json"
+    bad_file.write_text("{oops", encoding="utf-8")
+
+    result = invoke(["import", str(bad_file)], db_file)
+
+    assert result.exit_code == 1
+    assert "错误" in result.stdout
+
+
+def test_stats_command(db_file: Path):
+    invoke(["add", "https://a.example", "--title", "A", "-t", "docs"], db_file)
+
+    result = invoke(["stats"], db_file)
+
+    assert result.exit_code == 0
+    assert "书签总数：1" in result.stdout
+    assert "标签数量：1" in result.stdout

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -38,6 +39,16 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+@dataclass(frozen=True)
+class Stats:
+    """stats 命令使用的统计结果。"""
+
+    total: int
+    tag_count: int
+    top_tags: list[tuple[str, int]]
+    latest: Bookmark | None
+
+
 class Storage:
     """负责书签的持久化读写。"""
 
@@ -59,8 +70,11 @@ class Storage:
     def close(self) -> None:
         self._conn.close()
 
-    def add(self, bookmark: Bookmark) -> Bookmark:
-        """新增书签；URL 已存在时更新内容并合并标签。"""
+    def add(self, bookmark: Bookmark, overwrite: bool = False) -> Bookmark:
+        """新增书签；URL 已存在时更新内容并合并标签。
+
+        overwrite 为 True 时，标题与描述按传入值覆盖（允许清空）。
+        """
         existing = self.get_by_url(bookmark.url, include_deleted=True)
         now = _now()
 
@@ -74,15 +88,16 @@ class Storage:
             tags = normalize_tags(bookmark.tags)
         else:
             bookmark_id = int(existing.id or 0)
+            if overwrite:
+                title = bookmark.title
+                description = bookmark.description
+            else:
+                title = bookmark.title or existing.title
+                description = bookmark.description or existing.description
             self._conn.execute(
                 "UPDATE bookmarks SET title = ?, description = ?, updated_at = ?, "
                 "deleted_at = NULL WHERE id = ?",
-                (
-                    bookmark.title or existing.title,
-                    bookmark.description or existing.description,
-                    now,
-                    bookmark_id,
-                ),
+                (title, description, now, bookmark_id),
             )
             tags = normalize_tags([*existing.tags, *bookmark.tags])
 
@@ -238,6 +253,26 @@ class Storage:
         self._conn.execute("DELETE FROM tags WHERE id = ?", (tag_id,))
         self._conn.commit()
         return True
+
+    def stats(self, top: int = 5) -> Stats:
+        """统计未删除书签的总数、标签分布和最近添加的一条。"""
+        total_row = self._conn.execute(
+            "SELECT COUNT(*) AS total FROM bookmarks WHERE deleted_at IS NULL"
+        ).fetchone()
+        assert total_row is not None
+
+        tag_rows = self.list_tags()
+        latest_row = self._conn.execute(
+            "SELECT * FROM bookmarks WHERE deleted_at IS NULL"
+            " ORDER BY created_at DESC, id DESC LIMIT 1"
+        ).fetchone()
+
+        return Stats(
+            total=int(total_row["total"]),
+            tag_count=len(tag_rows),
+            top_tags=tag_rows[:top],
+            latest=self._to_bookmark(latest_row) if latest_row is not None else None,
+        )
 
     def _replace_tags(self, bookmark_id: int, tags: list[str]) -> None:
         self._conn.execute(
