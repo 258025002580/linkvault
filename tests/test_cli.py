@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from linkvault.cli import app
+from linkvault.cli import DEFAULT_DB_PATH, app, resolve_db_path
 
 runner = CliRunner()
 
@@ -21,7 +21,16 @@ def invoke(args: list[str], db_file: Path):
 
 def test_add_then_list_shows_bookmark(db_file: Path):
     added = invoke(
-        ["add", "example.com/docs", "-t", "python", "-d", "示例文档", "--title", "Docs"],
+        [
+            "add",
+            "example.com/docs",
+            "-t",
+            "python",
+            "-d",
+            "示例文档",
+            "--title",
+            "Docs",
+        ],
         db_file,
     )
 
@@ -132,9 +141,7 @@ def test_export_then_import_round_trip(db_file: Path, tmp_path: Path):
     assert export_path.exists()
 
     other_db = tmp_path / "other.db"
-    imported = runner.invoke(
-        app, ["import", str(export_path), "--db", str(other_db)]
-    )
+    imported = runner.invoke(app, ["import", str(export_path), "--db", str(other_db)])
 
     assert imported.exit_code == 0
     assert "新增 1 条" in imported.stdout
@@ -158,3 +165,49 @@ def test_stats_command(db_file: Path):
     assert result.exit_code == 0
     assert "书签总数：1" in result.stdout
     assert "标签数量：1" in result.stdout
+
+
+def test_resolve_db_path_env_and_default(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("LINKVAULT_DB", str(tmp_path / "env.db"))
+    assert resolve_db_path() == tmp_path / "env.db"
+
+    monkeypatch.delenv("LINKVAULT_DB")
+    assert resolve_db_path() == DEFAULT_DB_PATH
+
+
+def test_search_empty_keyword_exits_with_error(db_file: Path):
+    result = invoke(["search", "   "], db_file)
+
+    assert result.exit_code == 1
+    assert "关键词不能为空" in result.stdout
+
+
+def test_tag_list_empty_database(db_file: Path):
+    result = invoke(["tag", "list"], db_file)
+
+    assert result.exit_code == 0
+    assert "暂无标签" in result.stdout
+
+
+def test_tag_rename_to_empty_name_exits_with_error(db_file: Path):
+    invoke(["add", "https://a.example", "-t", "old"], db_file)
+
+    result = invoke(["tag", "rename", "old", "   "], db_file)
+
+    assert result.exit_code == 1
+    assert "标签名不能为空" in result.stdout
+
+
+def test_tag_delete_missing_tag_exits_with_error(db_file: Path):
+    result = invoke(["tag", "delete", "missing"], db_file)
+
+    assert result.exit_code == 1
+    assert "标签不存在" in result.stdout
+
+
+def test_stats_on_empty_database(db_file: Path):
+    result = invoke(["stats"], db_file)
+
+    assert result.exit_code == 0
+    assert "书签总数：0" in result.stdout
+    assert "最近添加" not in result.stdout

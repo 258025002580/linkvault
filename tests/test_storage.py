@@ -31,7 +31,9 @@ def test_add_and_get(storage: Storage):
 
 
 def test_add_same_url_merges_tags_and_updates_fields(storage: Storage):
-    first = storage.add(Bookmark(url="https://example.com", title="Example", tags=["a"]))
+    first = storage.add(
+        Bookmark(url="https://example.com", title="Example", tags=["a"])
+    )
     second = storage.add(
         Bookmark(url="https://example.com", title="New title", tags=["b"])
     )
@@ -155,3 +157,18 @@ def test_stats_reports_totals_and_top_tags(storage: Storage):
     assert data.top_tags == [("docs", 2), ("python", 1)]
     assert data.latest is not None
     assert data.latest.title in {"A", "B"}
+
+
+def test_search_respects_limit(storage: Storage):
+    storage.add(Bookmark(url="https://a.example", title="同名"))
+    storage.add(Bookmark(url="https://b.example", title="同名"))
+
+    assert len(storage.search("同名", limit=1)) == 1
+
+
+def test_rename_tag_to_brand_new_name(storage: Storage):
+    storage.add(Bookmark(url="https://a.example", tags=["old"]))
+
+    assert storage.rename_tag("old", "renamed") is True
+    assert storage.list_tags() == [("renamed", 1)]
+    assert storage.rename_tag("renamed", "renamed") is True

@@ -14,7 +14,9 @@ def test_normalize_url_lowercases_host_and_drops_trailing_slash():
 
 
 def test_normalize_url_drops_fragment_and_keeps_query():
-    assert normalize_url("https://example.com/a/?q=1#top") == "https://example.com/a?q=1"
+    assert (
+        normalize_url("https://example.com/a/?q=1#top") == "https://example.com/a?q=1"
+    )
 
 
 def test_normalize_url_keeps_port():

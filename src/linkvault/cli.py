@@ -106,9 +106,7 @@ def list_bookmarks(
 
 @app.command()
 def search(
-    keyword: Annotated[
-        str, typer.Argument(help="关键词，匹配标题、链接、描述和标签")
-    ],
+    keyword: Annotated[str, typer.Argument(help="关键词，匹配标题、链接、描述和标签")],
     limit: Annotated[
         int | None, typer.Option("--limit", "-n", min=1, help="最多显示条数")
     ] = None,
@@ -250,5 +248,3 @@ def stats(
 
     if data.latest is not None:
         console.print(f"最近添加：{data.latest.title or data.latest.url}")
-
-

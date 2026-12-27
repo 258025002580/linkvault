@@ -129,3 +129,22 @@ def test_export_can_include_deleted(source: Storage, tmp_path: Path):
 
     assert export_bookmarks(source, path) == 0
     assert export_bookmarks(source, path, include_deleted=True) == 1
+
+
+def test_import_rejects_non_object_top_level(source: Storage, tmp_path: Path):
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps([1, 2, 3]), encoding="utf-8")
+
+    with pytest.raises(TransferError):
+        import_bookmarks(source, path)
+
+
+def test_import_rejects_non_list_tags(source: Storage, tmp_path: Path):
+    path = tmp_path / "bad.json"
+    path.write_text(
+        json.dumps({"bookmarks": [{"url": "https://a.example", "tags": "x"}]}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(TransferError):
+        import_bookmarks(source, path)
