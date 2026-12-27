@@ -70,3 +70,52 @@ def test_list_respects_limit(db_file: Path):
 
     assert result.exit_code == 0
     assert ("A" in result.stdout) != ("B" in result.stdout)
+
+
+def test_search_command_reports_matches(db_file: Path):
+    invoke(
+        ["add", "https://example.com/docs", "--title", "Docs", "-t", "python"],
+        db_file,
+    )
+    invoke(["add", "https://other.example", "--title", "Other"], db_file)
+
+    result = invoke(["search", "docs"], db_file)
+
+    assert result.exit_code == 0
+    assert "1 条结果" in result.stdout
+    assert "https://example.com/docs" in result.stdout
+
+
+def test_tag_rename_merges_tags(db_file: Path):
+    invoke(["add", "https://a.example", "-t", "old"], db_file)
+    invoke(["add", "https://b.example", "-t", "new"], db_file)
+
+    renamed = invoke(["tag", "rename", "old", "new"], db_file)
+
+    assert renamed.exit_code == 0
+    assert "已重命名" in renamed.stdout
+
+    listed = invoke(["tag", "list"], db_file)
+
+    assert "new" in listed.stdout
+    assert "old" not in listed.stdout
+    assert "2" in listed.stdout
+
+
+def test_tag_delete_keeps_bookmark(db_file: Path):
+    invoke(["add", "https://a.example", "--title", "A", "-t", "tmp"], db_file)
+
+    deleted = invoke(["tag", "delete", "tmp"], db_file)
+
+    assert deleted.exit_code == 0
+    assert "已删除标签" in deleted.stdout
+
+    listing = invoke(["list"], db_file)
+    assert "A" in listing.stdout
+
+
+def test_tag_rename_missing_tag_exits_with_error(db_file: Path):
+    result = invoke(["tag", "rename", "missing", "new"], db_file)
+
+    assert result.exit_code == 1
+    assert "标签不存在" in result.stdout

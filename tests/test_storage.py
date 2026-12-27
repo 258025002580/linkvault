@@ -77,3 +77,66 @@ def test_list_filters_by_tag_and_respects_limit(storage: Storage):
     found = storage.get_by_url("https://a.example")
     assert found is not None
     assert found.title == "A"
+
+
+def test_search_matches_title_url_description_and_tags(storage: Storage):
+    storage.add(
+        Bookmark(
+            url="https://python.example/docs",
+            title="Python 文档",
+            description="官方教程",
+            tags=["reference"],
+        )
+    )
+    storage.add(Bookmark(url="https://other.example", title="其他"))
+
+    assert [item.title for item in storage.search("python")] == ["Python 文档"]
+    assert [item.title for item in storage.search("官方")] == ["Python 文档"]
+    assert [item.title for item in storage.search("reference")] == ["Python 文档"]
+    assert storage.search("查不到的词") == []
+
+
+def test_search_excludes_deleted_bookmarks(storage: Storage):
+    created = storage.add(Bookmark(url="https://deleted.example", title="临时"))
+    storage.soft_delete(created.id)
+
+    assert storage.search("临时") == []
+
+
+def test_list_tags_counts_only_active_bookmarks(storage: Storage):
+    storage.add(Bookmark(url="https://a.example", tags=["docs"]))
+    storage.add(Bookmark(url="https://b.example", tags=["docs", "python"]))
+    removed = storage.add(Bookmark(url="https://c.example", tags=["python"]))
+    storage.soft_delete(removed.id)
+
+    assert storage.list_tags() == [("docs", 2), ("python", 1)]
+
+
+def test_rename_tag_merges_into_existing_tag(storage: Storage):
+    storage.add(Bookmark(url="https://a.example", tags=["old"]))
+    storage.add(Bookmark(url="https://b.example", tags=["new"]))
+
+    assert storage.rename_tag("old", "new") is True
+
+    assert storage.list_tags() == [("new", 2)]
+    merged = storage.get_by_url("https://a.example")
+    assert merged is not None
+    assert merged.tags == ["new"]
+
+
+def test_rename_missing_tag_returns_false(storage: Storage):
+    assert storage.rename_tag("missing", "x") is False
+
+    with pytest.raises(ValueError):
+        storage.rename_tag("missing", "   ")
+
+
+def test_delete_tag_keeps_bookmark(storage: Storage):
+    created = storage.add(Bookmark(url="https://a.example", title="A", tags=["tmp"]))
+
+    assert storage.delete_tag("tmp") is True
+    assert storage.delete_tag("tmp") is False
+
+    fetched = storage.get(created.id)
+    assert fetched is not None
+    assert fetched.tags == []

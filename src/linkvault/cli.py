@@ -65,6 +65,24 @@ def add(
     console.print(f"[green]{action}[/green] #{saved.id} {saved.url}")
 
 
+def render_bookmarks(items: list[Bookmark], empty_text: str = "暂无书签") -> None:
+    """把书签列表渲染成表格。"""
+    if not items:
+        console.print(empty_text)
+        return
+
+    table = Table("ID", "标题", "链接", "标签", "创建时间")
+    for item in items:
+        table.add_row(
+            str(item.id),
+            item.title or "-",
+            item.url,
+            ", ".join(item.tags) or "-",
+            item.created_at,
+        )
+    console.print(table)
+
+
 @app.command("list")
 def list_bookmarks(
     tag: Annotated[str | None, typer.Option("--tag", "-t", help="按标签过滤")] = None,
@@ -82,17 +100,95 @@ def list_bookmarks(
     with Storage(resolve_db_path(db)) as storage:
         items = storage.list(tag=tag, limit=limit, include_deleted=include_deleted)
 
-    if not items:
-        console.print("暂无书签")
+    render_bookmarks(items)
+
+
+@app.command()
+def search(
+    keyword: Annotated[
+        str, typer.Argument(help="关键词，匹配标题、链接、描述和标签")
+    ],
+    limit: Annotated[
+        int | None, typer.Option("--limit", "-n", min=1, help="最多显示条数")
+    ] = None,
+    db: Annotated[
+        Path | None, typer.Option("--db", help="数据库文件路径", show_default=False)
+    ] = None,
+) -> None:
+    """按关键词搜索书签。"""
+    text = keyword.strip()
+    if not text:
+        console.print("[red]错误：关键词不能为空[/red]")
+        raise typer.Exit(code=1)
+
+    with Storage(resolve_db_path(db)) as storage:
+        items = storage.search(text, limit=limit)
+
+    console.print(f"[bold]{len(items)}[/bold] 条结果")
+    render_bookmarks(items, empty_text="没有匹配的书签")
+
+
+tag_app = typer.Typer(help="管理标签。", no_args_is_help=True)
+app.add_typer(tag_app, name="tag")
+
+
+@tag_app.command("list")
+def tag_list(
+    db: Annotated[
+        Path | None, typer.Option("--db", help="数据库文件路径", show_default=False)
+    ] = None,
+) -> None:
+    """列出标签及对应的书签数量。"""
+    with Storage(resolve_db_path(db)) as storage:
+        rows = storage.list_tags()
+
+    if not rows:
+        console.print("暂无标签")
         return
 
-    table = Table("ID", "标题", "链接", "标签", "创建时间")
-    for item in items:
-        table.add_row(
-            str(item.id),
-            item.title or "-",
-            item.url,
-            ", ".join(item.tags) or "-",
-            item.created_at,
-        )
+    table = Table("标签", "数量")
+    for name, total in rows:
+        table.add_row(name, str(total))
     console.print(table)
+
+
+@tag_app.command("rename")
+def tag_rename(
+    old: Annotated[str, typer.Argument(help="原标签名")],
+    new: Annotated[str, typer.Argument(help="新标签名")],
+    db: Annotated[
+        Path | None, typer.Option("--db", help="数据库文件路径", show_default=False)
+    ] = None,
+) -> None:
+    """重命名标签；新名称已存在时合并到已有标签。"""
+    try:
+        with Storage(resolve_db_path(db)) as storage:
+            renamed = storage.rename_tag(old, new)
+    except ValueError as exc:
+        console.print(f"[red]错误：{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    if not renamed:
+        console.print(f"[red]错误：标签不存在：{old}[/red]")
+        raise typer.Exit(code=1)
+
+    console.print(f"[green]已重命名[/green] {old} -> {new.strip()}")
+
+
+@tag_app.command("delete")
+def tag_delete(
+    name: Annotated[str, typer.Argument(help="要删除的标签名")],
+    db: Annotated[
+        Path | None, typer.Option("--db", help="数据库文件路径", show_default=False)
+    ] = None,
+) -> None:
+    """删除标签及其关联，书签本身保留。"""
+    with Storage(resolve_db_path(db)) as storage:
+        deleted = storage.delete_tag(name)
+
+    if not deleted:
+        console.print(f"[red]错误：标签不存在：{name}[/red]")
+        raise typer.Exit(code=1)
+
+    console.print(f"[green]已删除标签[/green] {name}")
+

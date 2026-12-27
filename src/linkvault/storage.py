@@ -149,6 +149,96 @@ class Storage:
         self._conn.commit()
         return cursor.rowcount > 0
 
+    def search(self, keyword: str, limit: int | None = None) -> list[Bookmark]:
+        """在标题、链接、描述和标签中做不区分大小写的模糊匹配。"""
+        pattern = f"%{keyword.strip()}%"
+        sql = (
+            "SELECT DISTINCT b.* FROM bookmarks b"
+            " LEFT JOIN bookmark_tags bt ON bt.bookmark_id = b.id"
+            " LEFT JOIN tags t ON t.id = bt.tag_id"
+            " WHERE b.deleted_at IS NULL AND ("
+            " b.title LIKE ? COLLATE NOCASE"
+            " OR b.url LIKE ? COLLATE NOCASE"
+            " OR b.description LIKE ? COLLATE NOCASE"
+            " OR t.name LIKE ? COLLATE NOCASE)"
+            " ORDER BY b.created_at DESC, b.id DESC"
+        )
+        params: list[object] = [pattern, pattern, pattern, pattern]
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
+
+        rows = self._conn.execute(sql, params).fetchall()
+        return [self._to_bookmark(row) for row in rows]
+
+    def list_tags(self) -> list[tuple[str, int]]:
+        """返回仍被书签使用的标签及其数量，按数量倒序。"""
+        rows = self._conn.execute(
+            "SELECT t.name AS name, COUNT(bt.bookmark_id) AS total"
+            " FROM tags t"
+            " JOIN bookmark_tags bt ON bt.tag_id = t.id"
+            " JOIN bookmarks b ON b.id = bt.bookmark_id"
+            " WHERE b.deleted_at IS NULL"
+            " GROUP BY t.name"
+            " ORDER BY total DESC, t.name COLLATE NOCASE"
+        ).fetchall()
+        return [(row["name"], int(row["total"])) for row in rows]
+
+    def rename_tag(self, old: str, new: str) -> bool:
+        """重命名标签；新名称已存在时把书签合并到该标签上。"""
+        new_name = new.strip()
+        if not new_name:
+            raise ValueError("标签名不能为空")
+
+        old_row = self._conn.execute(
+            "SELECT id FROM tags WHERE name = ?", (old.strip(),)
+        ).fetchone()
+        if old_row is None:
+            return False
+
+        old_id = int(old_row["id"])
+        new_row = self._conn.execute(
+            "SELECT id FROM tags WHERE name = ?", (new_name,)
+        ).fetchone()
+
+        if new_row is None:
+            self._conn.execute(
+                "UPDATE tags SET name = ? WHERE id = ?", (new_name, old_id)
+            )
+        else:
+            new_id = int(new_row["id"])
+            if new_id != old_id:
+                linked = self._conn.execute(
+                    "SELECT bookmark_id FROM bookmark_tags WHERE tag_id = ?", (old_id,)
+                ).fetchall()
+                for row in linked:
+                    self._conn.execute(
+                        "INSERT OR IGNORE INTO bookmark_tags (bookmark_id, tag_id) "
+                        "VALUES (?, ?)",
+                        (row["bookmark_id"], new_id),
+                    )
+                self._conn.execute(
+                    "DELETE FROM bookmark_tags WHERE tag_id = ?", (old_id,)
+                )
+                self._conn.execute("DELETE FROM tags WHERE id = ?", (old_id,))
+
+        self._conn.commit()
+        return True
+
+    def delete_tag(self, name: str) -> bool:
+        """删除标签及其与书签的关联，书签本身保留。"""
+        row = self._conn.execute(
+            "SELECT id FROM tags WHERE name = ?", (name.strip(),)
+        ).fetchone()
+        if row is None:
+            return False
+
+        tag_id = int(row["id"])
+        self._conn.execute("DELETE FROM bookmark_tags WHERE tag_id = ?", (tag_id,))
+        self._conn.execute("DELETE FROM tags WHERE id = ?", (tag_id,))
+        self._conn.commit()
+        return True
+
     def _replace_tags(self, bookmark_id: int, tags: list[str]) -> None:
         self._conn.execute(
             "DELETE FROM bookmark_tags WHERE bookmark_id = ?", (bookmark_id,)
